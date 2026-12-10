@@ -146,10 +146,16 @@ static Interpret_Result run() {
                 vm_stack_push(constant);
             } break;
 
-            case OP_RETURN: {
+            case OP_PRINT: {
                 Value returned = vm_stack_pop();
                 value_println(returned);
-            } return INTERPRET_OK;
+            } break;
+
+            case OP_RETURN: return INTERPRET_OK;
+
+            case OP_POP: vm_stack_pop(); break;
+
+            default: assert(false && "Unimplemented");
         }
     }
     

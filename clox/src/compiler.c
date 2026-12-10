@@ -11,6 +11,10 @@
 static void parser_parse_precedence(Parser* parser, Precedence precedence);
 static void parser_expression(Parser* parser);
 
+static void parser_variable_declaration(Parser* parser);
+static void parser_print_statement(Parser* parser);
+static void parser_expression_statement(Parser* parser);
+
 static void grouping(Parser*);
 static void unary(Parser*);
 static void binary(Parser*);
@@ -18,15 +22,49 @@ static void number(Parser*);
 static void string(Parser*);
 static void literal(Parser*);
 
+static void parser_synchronize(Parser* parser);
 static void parser_error_at(Parser* parser, Token* token, const char *message);
 
 #define FLAGS_HAVE(flags, f) ((flags & f) == f)
 #define is_panicing() FLAGS_HAVE(parser->flags, PARSER_PANIC_MODE)
 #define had_error() FLAGS_HAVE(parser->flags, PARSER_HAD_ERROR)
 
+/*
+    Many of these function macros are used the following way:
+
+    // Scope where "Parser* parser" is NOT available.
+    {
+        Parser parser = parser_make();
+        parser_function(&parser);
+    }
+    // Scope where "Parser* parser" is available.
+    void some_other_function(Parser* parser) {
+        function();
+    }
+
+    This only saves a little bit of typing when using the functions. 
+*/
 #define parse_precedence(precedence) parser_parse_precedence(parser, precedence)
 #define expression() parser_expression(parser)
+#define declaration() parser_declaration(parser)
+#define statement() parser_statement(parser)
 
+#define advance() parser_advance(parser)
+#define consume(type, message, ...) parser_consume(parser, type, message, ##__VA_ARGS__)
+#define check(type) parser_check(*parser, type)
+#define parser_check(parser, type) ((parser).current.type == type)
+#define match(type) parser_match(parser, type)
+
+#define default_emit_byte(byte) emit_byte(byte, parser->previous.line, parser->previous.column)
+#define emit_constant(value) parser_emit_constant(parser, value)
+#define default_emit_bytes(line, column, n, ...) emit_bytes(parser->previous.line, parser->previous.column, n, ##__VA_ARGS__)
+
+#define variable_declaration() parser_variable_declaration(parser)
+
+#define expression_statement() parser_expression_statement(parser)
+#define print_statement() parser_print_statement(parser)
+
+#define synchronize() parser_synchronize(parser);
 #define error_at(token, message) parser_error_at(parser, token, message)
 #define error_at_current(message) error_at(&parser->current, message)
 #define error(message) error_at(&parser->previous, message)
@@ -76,6 +114,8 @@ const ParseRule rules[] = {
 
 Parser parser_make(Scanner* scanner) {
     return (Parser) {
+        .current = {0},
+        .previous = {0},
         .scanner = scanner,
         .flags = 0,
     };
@@ -97,7 +137,6 @@ static void parser_error_at(Parser* parser, Token* token, const char *message) {
     parser->flags |= PARSER_HAD_ERROR;
 }
 
-#define advance() parser_advance(parser)
 static void parser_advance(Parser* parser) {
     parser->previous = parser->current;
     parser->current = scanner_scan_token(parser->scanner);
@@ -113,11 +152,9 @@ static void parser_advance(Parser* parser) {
     }
 }
 
-#define consume(type, message, ...) parser_consume(parser, type, message, ##__VA_ARGS__)
 static void parser_consume(Parser* parser, TokenType type, const char* format, ...) {
     if (parser->current.type == type) {
         advance();
-        return;
     }
 
     char message[1024];
@@ -128,25 +165,28 @@ static void parser_consume(Parser* parser, TokenType type, const char* format, .
     va_end(args);
 }
 
+static bool parser_match(Parser* parser, TokenType type) {
+    if (!check(type)) return false;
+    advance();
+    return true;
+}
+
 static Chunk* compiling_chunk = NULL;
 
 static Chunk* get_current_chunk() {
     return compiling_chunk;
 }
 
-#define default_emit_byte(byte) emit_byte(byte, parser->previous.line, parser->previous.column)
 static void emit_byte(uint8_t byte, Line_Number line, Line_Number column) {
     Chunk* current_chunk = get_current_chunk();
     chunk_write(current_chunk, byte, line, column);
 }
 
-#define emit_constant(value) parser_emit_constant(parser, value)
 static void parser_emit_constant(Parser* parser, Value value) {
     Chunk* current_chunk = get_current_chunk();
     chunk_write_constant(current_chunk, value, parser->previous.line, parser->previous.column);
 }
 
-#define default_emit_bytes(line, column, n, ...) emit_bytes(parser->previous.line, parser->previous.column, n, ##__VA_ARGS__)
 static void emit_bytes(Line_Number line, Line_Number column, size_t n, ...) {
     va_list args;
     va_start(args, n);
@@ -156,7 +196,6 @@ static void emit_bytes(Line_Number line, Line_Number column, size_t n, ...) {
     }
     va_end(args);
 }
-
 
 static void parser_parse_precedence(Parser* parser, Precedence precedence) {
     advance();
@@ -255,6 +294,49 @@ static void parser_expression(Parser* parser) {
     parse_precedence(PREC_NONE+1);
 }
 
+static void parser_declaration(Parser* parser) {
+    if (match(TOKEN_VAR)) {
+        variable_declaration();
+    } else {
+        statement();
+    }
+    if (is_panicing()) synchronize();
+}
+
+static void parser_variable_declaration(Parser* parser) {
+    Token name = parser->current;
+    consume(TOKEN_IDENTIFIER, "Expected variable name.");
+    consume(TOKEN_EQUAL, "Expected = after variable name.");
+    if (parser->current.type != TOKEN_SEMICOLON) {
+        expression();
+    }
+    consume(TOKEN_SEMICOLON, "Expected semicolon after initializer.");
+}
+
+static void parser_synchronize(Parser* parser) {
+    // TODO
+}
+
+static void parser_statement(Parser* parser) {
+    if (match(TOKEN_PRINT)) {
+        print_statement();
+    } else {
+        expression_statement();
+    }
+}
+
+static void parser_expression_statement(Parser* parser) {
+    expression();
+    consume(TOKEN_SEMICOLON, "Expected semicolon after expression statement.");
+    default_emit_byte(OP_POP);
+}
+
+static void parser_print_statement(Parser* parser) {
+    expression();
+    consume(TOKEN_SEMICOLON, "Expected semicolon at the end of the expression");
+    default_emit_byte(OP_PRINT);
+}
+
 static void compiler_end(Parser* parser) {
     default_emit_byte(OP_RETURN);
 
@@ -272,8 +354,10 @@ bool compile(const char* source_code, Chunk* chunk) {
     compiling_chunk = chunk;
     
     parser_advance(&parser);
-    parser_expression(&parser);
-    parser_consume(&parser, TOKEN_EOF, "Expected end of expression.");
+
+    while (!parser_match(&parser, TOKEN_EOF)) {
+        parser_declaration(&parser);
+    }
     
     compiler_end(&parser);
     return !FLAGS_HAVE(parser.flags, PARSER_HAD_ERROR);

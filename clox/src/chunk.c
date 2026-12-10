@@ -1,6 +1,8 @@
 #include "chunk.h"
 #include "memory.h"
+
 #include <stdio.h>
+#include <assert.h>
 
 Chunk chunk_make() {
     return (Chunk){
@@ -78,10 +80,12 @@ uint32_t chunk_disassemble_instruction(Chunk* chunk, uint32_t offset) {
         case OP_GREATER:        OP_PRINT("OP_GREATER");       break;
         case OP_GREATER_EQUAL:  OP_PRINT("OP_GREATER_EQUAL"); break;
         case OP_NEGATE:         OP_PRINT("OP_NEGATE");        break;
-        case OP_RETURN:         OP_PRINT("OP_RETURN");        break;
         case OP_NIL:            OP_PRINT("OP_NIL");           break;
         case OP_TRUE:           OP_PRINT("OP_TRUE");          break;
         case OP_FALSE:          OP_PRINT("OP_FALSE");         break;
+        case OP_PRINT:          OP_PRINT("OP_PRINT");         break;
+        case OP_RETURN:         OP_PRINT("OP_RETURN");        break;
+        case OP_POP:            OP_PRINT("OP_POP");           break;
         
         case OP_CONSTANT: {
             const uint8_t index = chunk->code[offset+1];
@@ -98,6 +102,9 @@ uint32_t chunk_disassemble_instruction(Chunk* chunk, uint32_t offset) {
             printf("'");
             increment += 3;
         } break;
+
+
+        default: assert(false && "Unimplemented");
     }
     printf("\n");
     

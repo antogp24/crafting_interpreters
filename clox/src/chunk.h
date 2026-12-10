@@ -24,6 +24,8 @@ typedef enum {
     OP_MULTIPLY,
     OP_DIVIDE,
     OP_RETURN,
+    OP_POP,
+    OP_PRINT,
     OP_COUNT,
 } OpCode;
 
